@@ -3,6 +3,8 @@
 .github/**
 .vscode/**
 .agents/**
+.claude/**
+.husky/**
 src/**
 test/**
 scripts/**
