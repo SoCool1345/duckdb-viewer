@@ -146,6 +146,31 @@ function handlerFor(options: { locked?: boolean; page?: (params: FetchPageParams
 }
 
 describe('DbSession', () => {
+  it('replays the loaded state on repeated ready messages without database requests', async () => {
+    const { session, states, calls } = makeSession(handlerFor());
+    try {
+      session.start();
+      await waitFor(() => latest(states).rows.length > 0 && !latest(states).busy);
+      session.handleMessage({ type: 'sort', column: 'id' });
+      await waitFor(() => latest(states).sort?.direction === 'asc' && !latest(states).busy);
+      session.handleMessage({ type: 'filter', column: 'name', op: 'contains', value: 'name' });
+      await waitFor(() => latest(states).filter !== null && !latest(states).busy);
+      session.handleMessage({ type: 'nextPage' });
+      await waitFor(() => latest(states).pageIndex === 1 && !latest(states).busy);
+
+      const cached = structuredClone(latest(states));
+      const requests = structuredClone(calls);
+      const emitted = states.length;
+      for (let i = 0; i < 3; i++) session.handleMessage({ type: 'ready' });
+      // Allow any accidentally queued reads to run before checking the request log.
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(states.slice(emitted)).toEqual([cached, cached, cached]);
+      expect(calls).toEqual(requests);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it('loads the schema and the first page of the first table', async () => {
     const { session, states, calls } = makeSession(handlerFor());
     session.start();

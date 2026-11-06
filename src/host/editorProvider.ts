@@ -31,7 +31,7 @@ export class DuckDbEditorProvider implements vscode.CustomReadonlyEditorProvider
   static register(context: vscode.ExtensionContext, runtime: ViewerRuntime): vscode.Disposable {
     const provider = new DuckDbEditorProvider(context, runtime);
     return vscode.window.registerCustomEditorProvider(DuckDbEditorProvider.viewType, provider, {
-      webviewOptions: { retainContextWhenHidden: false },
+      webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     });
   }

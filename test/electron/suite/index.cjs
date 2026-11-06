@@ -49,6 +49,7 @@ async function run() {
   const fixture = process.env.DUCKDB_VIEWER_FIXTURE;
   assert.ok(fixture, 'DUCKDB_VIEWER_FIXTURE must be provided');
   const dbPath = path.resolve(fixture);
+  await vscode.workspace.getConfiguration('duckdbViewer').update('pageSize', 10, vscode.ConfigurationTarget.Global);
 
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(dbPath), 'duckdbViewer.database');
 
@@ -121,6 +122,33 @@ async function run() {
     'the grid should contain fixture data',
   );
 
+  const send = (message) => vscode.commands.executeCommand('duckdbViewer.__testControl', 'message', message);
+  await send({ type: 'selectObject', schema: 'main', name: 'orders', kind: 'table' });
+  await poll(async () => {
+    const session = await readSession();
+    return session?.state.selected?.name === 'orders' && !session.state.busy ? session : undefined;
+  }, 15_000, 'orders to load');
+  await send({ type: 'sort', column: 'order_id' });
+  await send({ type: 'filter', column: 'order_id', op: 'gt', value: '0' });
+  await send({ type: 'setColumnLayout', schema: 'main', name: 'orders', kind: 'table',
+    layout: { version: 1, columns: { order_id: { width: 240, pinned: true } } } });
+  // Page size is scoped to the disposable test profile so the fixture has a second page.
+  const browsing = await poll(async () => {
+    const session = await readSession();
+    return session?.state.sort?.direction === 'asc' && session.state.filter && !session.state.busy
+      ? session : undefined;
+  }, 15_000, 'sorting and filtering to complete');
+  assert.ok(browsing.state.hasMore, 'orders should have a second page');
+  await send({ type: 'nextPage' });
+  const beforeSwitch = await poll(async () => {
+    const session = await readSession();
+    return session?.state.pageIndex === 1 && !session.state.busy ? session : undefined;
+  }, 15_000, 'the second page to load');
+
+  const other = await vscode.workspace.openTextDocument({ content: 'Viewer switch regression test' });
+  await vscode.window.showTextDocument(other, { preview: false });
+  assert.ok(!tab.isActive, 'the database viewer should be hidden by a text editor');
+
   // Write through a second DuckDB instance in this process. If the viewer were
   // holding a lock at rest, this would fail with a LOCKED error.
   const { DuckDBInstance } = require(path.join(extension.extensionPath, 'node_modules', '@duckdb/node-api'));
@@ -128,10 +156,34 @@ async function run() {
   const writerConnection = await writerInstance.connect();
   try {
     await writerConnection.run(`insert into users (id, name) values (9001, 'written-while-open')`);
+    await writerConnection.run('update orders set user_id = 9001');
   } finally {
     writerConnection.closeSync();
     writerInstance.closeSync();
   }
+
+  await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(dbPath), 'duckdbViewer.database');
+  await delay(500);
+  assert.ok(tab.isActive, 'the same viewer tab should be active again');
+  const afterSwitch = await readSession();
+  assert.deepStrictEqual(afterSwitch.state, beforeSwitch.state,
+    'returning should preserve selection, page, rows, sort, filter and column layout without adopting external writes');
+
+  await vscode.commands.executeCommand('duckdbViewer.__testControl', 'refresh');
+  const refreshedOrders = await poll(async () => {
+    const session = await readSession();
+    const column = session?.state.columns.findIndex((candidate) => candidate.name === 'user_id');
+    return session && column >= 0 && !session.state.busy && session.state.rows.length > 0 &&
+      session.state.rows.every((row) => row.cells[column] === '9001') ? session : undefined;
+  }, 15_000, 'manual refresh to read the external update on the retained page');
+  assert.strictEqual(refreshedOrders.state.banner, null, 'refresh should clear the external change banner');
+  assert.strictEqual(refreshedOrders.state.error, null);
+
+  await send({ type: 'selectObject', schema: 'main', name: 'users', kind: 'table' });
+  await poll(async () => {
+    const session = await readSession();
+    return session?.state.selected?.name === 'users' && !session.state.busy ? session : undefined;
+  }, 15_000, 'users to be selected before refresh');
 
   await vscode.commands.executeCommand('duckdbViewer.__testControl', 'refresh');
 
@@ -174,7 +226,7 @@ async function run() {
   assert.strictEqual(laidOut.state.busy, false);
 
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
-  await delay(500);
+  await poll(async () => !(await readSession()), 10_000, 'the closed session to be disposed');
 
   await vscode.commands.executeCommand('vscode.openWith', vscode.Uri.file(dbPath), 'duckdbViewer.database');
   await poll(async () => {
@@ -207,6 +259,9 @@ async function run() {
       : undefined;
   }, 20_000, 'the saved column layout to be restored after reopening the tab');
   assert.ok(reopened, 'column layout should survive closing and reopening the tab');
+  assert.strictEqual(reopened.state.pageIndex, 0, 'reopening should initialize paging');
+  assert.strictEqual(reopened.state.sort, null, 'reopening should initialize sorting');
+  assert.strictEqual(reopened.state.filter, null, 'reopening should initialize filtering');
 
   // Leave the shared test profile with the default layout for the next run.
   // (VS Code keeps extension storage in memory during extension tests, so this
@@ -221,7 +276,7 @@ async function run() {
   await vscode.commands.executeCommand('duckdbViewer.releaseLock');
   await vscode.commands.executeCommand('workbench.action.closeAllEditors');
 
-  console.log('[electron-test] schema, grid, external write and column layout persistence verified');
+  console.log('[electron-test] schema, grid, tab switching, hidden external write, refresh and reopen verified');
 }
 
 exports.run = run;

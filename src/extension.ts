@@ -7,6 +7,7 @@ import { HelperClient } from './host/rpcClient';
 import { shouldShowStatus, statusLabel } from './host/status';
 import type { DbSession } from './host/session';
 import type { ColumnLayout } from './shared/columnLayout';
+import type { WebviewMessage } from './shared/messages';
 import type { StatusResult } from './shared/protocol';
 
 class Runtime implements ViewerRuntime {
@@ -103,6 +104,11 @@ class Runtime implements ViewerRuntime {
     }
   }
 
+  /** Test hook: dispatches through the same path as webview messages. */
+  debugMessage(message: WebviewMessage): void {
+    for (const session of this.sessions) session.handleMessage(message);
+  }
+
   /** Test hook: returns the state of every open viewer. */
   debugSessions(): Array<{ dbPath: string; state: ReturnType<DbSession['snapshot']> }> {
     return [...this.sessions].map((session) => ({ dbPath: session.dbPath, state: session.snapshot() }));
@@ -172,6 +178,7 @@ export function activate(context: vscode.ExtensionContext): void {
   if (context.extensionMode === vscode.ExtensionMode.Test || process.env.DUCKDB_VIEWER_TEST === '1') {
     context.subscriptions.push(
       vscode.commands.registerCommand('duckdbViewer.__testControl', async (action?: string, payload?: unknown) => {
+        if (action === 'message' && payload) runtime?.debugMessage(payload as WebviewMessage);
         if (action === 'refresh') runtime?.refreshAll();
         if (action === 'select' && payload) {
           runtime?.selectAll(payload as { schema: string; name: string; kind: 'table' | 'view' });
