@@ -81,8 +81,23 @@ function send(id, method, params) {
 const fixture = dbPath ?? path.resolve('.tmp/fixtures/fixture.duckdb');
 const opened = await send(1, 'openSession', { dbPath: fixture });
 const schema = await send(2, 'listSchema', { dbPath: fixture });
-const status = await send(3, 'status', {});
-const dispose = await send(4, 'dispose', {});
+const page = await send(3, 'fetchPage', {
+  dbPath: fixture,
+  schema: 'main',
+  table: 'users',
+  kind: 'table',
+  columns: [
+    { name: 'id', dataType: 'BIGINT' },
+    { name: 'name', dataType: 'VARCHAR' },
+    { name: 'note', dataType: 'VARCHAR' },
+  ],
+  sort: { column: 'id', direction: 'asc' },
+  pageSize: 10,
+  cursor: { kind: 'offset', offset: 0 },
+  maxCellChars: 100,
+});
+const status = await send(4, 'status', {});
+const dispose = await send(5, 'dispose', {});
 
 const groups = schema.result?.schemas;
 const main = Array.isArray(groups) ? groups.find((group) => group.name === 'main') : undefined;
@@ -91,10 +106,13 @@ const columns = users?.columns ?? [];
 const hasId = columns.some((column) => column.name === 'id' && column.dataType === 'BIGINT');
 const hasName = columns.some((column) => column.name === 'name' && column.dataType === 'VARCHAR');
 const schemaVerified = users?.kind === 'table' && hasId && hasName;
+const rowsVerified = JSON.stringify(page.result?.rows?.map((row) => row.cells)) ===
+  JSON.stringify([['1', 'alice', null], ['2', 'bob', 'has note']]);
 
 console.log('version:', opened.result?.version);
 console.log('schemas:', groups?.map((group) => `${group.name}(${group.objects.length})`).join(', '));
 console.log('fixture schema:', schemaVerified ? 'main.users(id BIGINT, name VARCHAR)' : 'unexpected');
+console.log('fixture rows:', rowsVerified ? 'verified' : 'unexpected');
 console.log('openHandles at rest:', status.result?.openHandles);
 console.log('disposed:', dispose.result?.disposed);
 
@@ -102,6 +120,8 @@ const ok =
   opened.ok === true &&
   schema.ok === true &&
   schemaVerified &&
+  page.ok === true &&
+  rowsVerified &&
   status.ok === true &&
   dispose.ok === true &&
   status.result?.openHandles === 0 &&

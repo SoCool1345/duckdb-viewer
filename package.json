@@ -106,7 +106,7 @@
     "package:darwin-arm64": "vsce package --allow-missing-repository --target darwin-arm64 --out duckdb-viewer-0.1.0-darwin-arm64.vsix"
   },
   "dependencies": {
-    "@duckdb/node-api": "1.5.6-r.2"
+    "@duckdb/node-api": "2.0.1-r.1"
   },
   "devDependencies": {
     "@types/mocha": "^10.0.10",
